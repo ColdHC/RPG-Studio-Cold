@@ -28,16 +28,32 @@ export class McpOAuthError extends Error {
   }
 }
 
+export type McpToolErrorCode =
+  | 'UNAUTHORIZED'
+  | 'FORBIDDEN'
+  | 'APPROVAL_REQUIRED'
+  | 'APPROVAL_EXPIRED'
+  | 'APPROVAL_ALREADY_USED'
+  | 'INVALID_PAYLOAD'
+  | 'INVALID_REFERENCE'
+  | 'VALIDATION_ERROR'
+  | 'CONFLICT'
+  | 'NOT_FOUND'
+  | 'RATE_LIMITED'
+  | 'INTERNAL_ERROR';
+
 export class McpToolError extends Error {
   readonly status: number;
   readonly publicMessage: string;
   readonly retryAfterSeconds?: number;
+  readonly code?: McpToolErrorCode;
 
-  constructor(publicMessage: string, status = 400, retryAfterSeconds?: number) {
+  constructor(publicMessage: string, status = 400, retryAfterSeconds?: number, code?: McpToolErrorCode) {
     super(publicMessage);
     this.name = 'McpToolError';
     this.status = status;
     this.publicMessage = publicMessage;
     this.retryAfterSeconds = retryAfterSeconds;
+    this.code = code;
   }
 }

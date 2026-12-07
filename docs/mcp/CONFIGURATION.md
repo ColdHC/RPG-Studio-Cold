@@ -24,6 +24,9 @@ Todas as variáveis são opcionais exceto `MCP_PUBLIC_BASE_URL` em produção. V
 | `MCP_MAX_RESPONSE_BYTES` | `262144` | 16384–1048576. |
 | `MCP_EXPOSE_MEDIA_URLS` | `false` | `true` inclui URLs de anexos quando permitidas. |
 | `MCP_ALLOWED_MEDIA_HOSTS` | vazio | CSV de hostnames permitidos para URLs de mídia. |
+| `MCP_MUTATION_TTL_SECONDS` | `86400` | 300–604800. Validade de uma proposta de alteração antes de expirar. |
+| `MCP_MAX_MUTATION_OPERATIONS` | `25` | 1–50. Máximo de operações por proposta. |
+| `MCP_MAX_MUTATION_PAYLOAD_BYTES` | `262144` | 16384–1048576. Tamanho máximo do payload canônico das operações. |
 
 A origem canônica é sempre `MCP_PUBLIC_BASE_URL`:
 
@@ -38,7 +41,9 @@ A origem canônica é sempre `MCP_PUBLIC_BASE_URL`:
 
 ## Banco de dados
 
-A migration `20261125120000_mcp_oauth_server` cria as tabelas MCP. Ela é aditiva e usa `CREATE TABLE`/`CREATE INDEX`/`ALTER TABLE ... ADD CONSTRAINT`, sem `DROP` ou alteração destrutiva.
+A migration `20261125120000_mcp_oauth_server` cria as tabelas MCP e a migration `20261207120000_mcp_mutation_proposals` adiciona `McpMutationProposal`, o enum `McpMutationStatus` e `Session.updatedAt`. Ambas são aditivas e usam `CREATE TABLE`/`CREATE INDEX`/`ALTER TABLE ... ADD`, sem `DROP` ou alteração destrutiva.
+
+As propostas de alteração ficam no PostgreSQL e sobrevivem a reinícios/deploys. A aprovação não depende de estado em memória. Em caso de reconnection do cliente MCP basta renovar o token com o escopo `mutations:write`; propostas pendentes continuam válidas até o TTL ou até serem canceladas/revogadas.
 
 Em ambiente serverless, use o pooler normal (`DATABASE_URL`) para as rotas e a conexão direta (`DATABASE_URL_UNPOOLED`) apenas para migrations, conforme o padrão existente do projeto. O rate limiter depende de PostgreSQL compartilhado; não funciona com armazenamento em memória por instância.
 
@@ -51,9 +56,10 @@ Em ambiente serverless, use o pooler normal (`DATABASE_URL`) para as rotas e a c
 
 ## Recomendações operacionais
 
-1. Comece com `MCP_ENABLED=false`, aplique a migration e valide com `npm run prisma:validate`.
-2. Habilite em staging com `MCP_PUBLIC_BASE_URL` do staging e teste o fluxo completo com um cliente MCP.
-3. Monitore eventos de auditoria `MCP_*`, códigos HTTP 401/403/429 e latência das rotas `/api/mcp` e `/api/oauth/*`.
+1. Comece com `MCP_ENABLED=false`, aplique as migrations e valide com `npm run prisma:validate`.
+2. Habilite em staging com `MCP_PUBLIC_BASE_URL` do staging e teste o fluxo completo com um cliente MCP, incluindo preparar/aprovar/rejeitar uma proposta.
+3. Monitore eventos de auditoria `MCP_*` (incluindo `MCP_MUTATION_EXECUTED`/`MCP_MUTATION_FAILED`), códigos HTTP 401/403/429 e latência das rotas `/api/mcp`, `/api/oauth/*` e `/mcp/proposals/*`.
 4. Revise periodicamente `/mcp` e revogue conexões antigas; tokens expiram, mas conexões permanecem até revogação explícita.
+5. Defina o TTL de propostas conforme a operação: valores curtos reduzem a janela de aprovação de payloads antigos.
 
-Não há configuração para tokens globais, administradores MCP ou escrita de dados.
+Não há configuração para tokens globais, administradores MCP, escrita direta de dados ou autoaprovação.

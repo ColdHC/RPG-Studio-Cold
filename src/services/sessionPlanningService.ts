@@ -44,6 +44,10 @@ type SessionInput = {
 
 type SessionWithPlanning = Prisma.SessionGetPayload<{ include: typeof sessionInclude }>;
 
+export interface SessionConcurrencyOptions {
+  expectedUpdatedAt?: Date;
+}
+
 type Tx = Prisma.TransactionClient;
 
 const sessionInclude = {
@@ -248,32 +252,38 @@ export const sessionPlanningService = {
     return serialize(created as SessionWithPlanning);
   },
 
-  async update(campaignId: string, sessionId: string, input: Partial<SessionInput>) {
+  async update(campaignId: string, sessionId: string, input: Partial<SessionInput>, options: SessionConcurrencyOptions = {}) {
     await load(campaignId, sessionId, true);
     const normalized = normalizedInput(input as SessionInput, { partial: true });
     const updated = await prisma.$transaction(async (tx) => {
-      const existing = await tx.session.findFirst({ where: { id: sessionId, campaignId }, select: { status: true, completedAt: true } });
+      const existing = await tx.session.findFirst({ where: { id: sessionId, campaignId }, select: { status: true, completedAt: true, updatedAt: true } });
       if (!existing) throw new SessionPlanningIntegrityError('Planejamento de sessão não encontrado.', 404);
+      if (options.expectedUpdatedAt && existing.updatedAt.getTime() !== options.expectedUpdatedAt.getTime()) {
+        throw new SessionPlanningIntegrityError('O planejamento foi alterado por outra pessoa. Revise a proposta.', 409);
+      }
       await assertLinks(campaignId, normalized, tx);
       const nextStatus = normalized.status ?? existing.status;
       const completedAt = nextStatus === 'COMPLETED' ? existing.completedAt ?? new Date() : null;
-      const session = await tx.session.update({
-        where: { id: sessionId },
-        data: {
-          name: normalized.name,
-          date: normalized.date,
-          summary: normalized.summary,
-          checklist: normalized.checklist as unknown as Prisma.InputJsonValue | undefined,
-          objectives: normalized.objectives as unknown as Prisma.InputJsonValue | undefined,
-          agenda: normalized.agenda as unknown as Prisma.InputJsonValue | undefined,
-          postSummary: normalized.postSummary,
-          status: nextStatus,
-          completedAt,
-          order: normalized.order
-        }
-      });
+      const data = {
+        name: normalized.name,
+        date: normalized.date,
+        summary: normalized.summary,
+        checklist: normalized.checklist as unknown as Prisma.InputJsonValue | undefined,
+        objectives: normalized.objectives as unknown as Prisma.InputJsonValue | undefined,
+        agenda: normalized.agenda as unknown as Prisma.InputJsonValue | undefined,
+        postSummary: normalized.postSummary,
+        status: nextStatus,
+        completedAt,
+        order: normalized.order
+      };
+      if (options.expectedUpdatedAt) {
+        const result = await tx.session.updateMany({ where: { id: sessionId, updatedAt: options.expectedUpdatedAt }, data });
+        if (result.count !== 1) throw new SessionPlanningIntegrityError('O planejamento foi alterado por outra pessoa. Revise a proposta.', 409);
+      } else {
+        await tx.session.update({ where: { id: sessionId }, data });
+      }
       await syncLinks(sessionId, campaignId, normalized, tx);
-      return tx.session.findUnique({ where: { id: session.id }, include: sessionInclude });
+      return tx.session.findUnique({ where: { id: sessionId }, include: sessionInclude });
     });
     if (!updated) throw new SessionPlanningIntegrityError('O planejamento não pôde ser atualizado.', 500);
     return serialize(updated as SessionWithPlanning);

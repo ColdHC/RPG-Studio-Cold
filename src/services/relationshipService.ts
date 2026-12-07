@@ -30,6 +30,14 @@ export interface UpdateRelationshipInput {
   visibility?: RelationshipVisibility;
 }
 
+export interface RelationshipConcurrencyOptions {
+  expectedUpdatedAt?: Date;
+}
+
+function relationshipConcurrencyConflict() {
+  return new RelationshipIntegrityError('O relacionamento foi alterado por outra pessoa. Revise a proposta.', 409);
+}
+
 export class RelationshipIntegrityError extends Error {
   status: number;
 
@@ -212,30 +220,40 @@ export const relationshipService = {
     return relationship;
   },
 
-  async update(id: string, input: UpdateRelationshipInput) {
+  async update(id: string, input: UpdateRelationshipInput, options: RelationshipConcurrencyOptions = {}) {
     const existing = await prisma.relationship.findUnique({ where: { id }, include: relationshipInclude() });
     if (!existing) throw new RelationshipIntegrityError('Relacionamento não encontrado.', 404);
+    if (options.expectedUpdatedAt && existing.updatedAt.getTime() !== options.expectedUpdatedAt.getTime()) {
+      throw relationshipConcurrencyConflict();
+    }
     await assertCampaignAccess(existing.campaignId, { write: true });
     const type = input.typeId || input.typeKey || input.kind ? await resolveType(existing.campaignId, input) : existing.type;
     const endpoints = normalizedEndpoints(existing.fromId, existing.toId, type.directional);
     const duplicate = await prisma.relationship.findFirst({ where: duplicateWhere(existing.campaignId, endpoints.fromId, endpoints.toId, type.id, type.directional, id) });
     if (duplicate) throw relationshipDuplicateConflict();
+    const data = {
+      fromId: endpoints.fromId,
+      toId: endpoints.toId,
+      typeId: type.id,
+      kind: legacyKindForType(type.key),
+      ...(input.label !== undefined ? { label: normalizedText(input.label, 120) } : {}),
+      ...(input.description !== undefined ? { description: normalizedText(input.description, 2000) } : {}),
+      ...(input.importance !== undefined ? { importance: input.importance } : {}),
+      ...(input.visibility !== undefined ? { visibility: input.visibility } : {})
+    };
     let updated;
     try {
-      updated = await prisma.relationship.update({
-        where: { id },
-        data: {
-          fromId: endpoints.fromId,
-          toId: endpoints.toId,
-          typeId: type.id,
-          kind: legacyKindForType(type.key),
-          ...(input.label !== undefined ? { label: normalizedText(input.label, 120) } : {}),
-          ...(input.description !== undefined ? { description: normalizedText(input.description, 2000) } : {}),
-          ...(input.importance !== undefined ? { importance: input.importance } : {}),
-          ...(input.visibility !== undefined ? { visibility: input.visibility } : {})
-        },
-        include: relationshipInclude()
-      });
+      if (options.expectedUpdatedAt) {
+        const result = await prisma.relationship.updateMany({
+          where: { id, updatedAt: options.expectedUpdatedAt },
+          data
+        });
+        if (result.count !== 1) throw relationshipConcurrencyConflict();
+        updated = await prisma.relationship.findUnique({ where: { id }, include: relationshipInclude() });
+        if (!updated) throw relationshipNotFound();
+      } else {
+        updated = await prisma.relationship.update({ where: { id }, data, include: relationshipInclude() });
+      }
     } catch (error) {
       if (isPrismaUniqueConstraintError(error)) throw relationshipDuplicateConflict();
       throw error;
@@ -247,11 +265,19 @@ export const relationshipService = {
     return updated;
   },
 
-  async remove(id: string) {
+  async remove(id: string, options: RelationshipConcurrencyOptions = {}) {
     const relationship = await prisma.relationship.findUnique({ where: { id }, include: relationshipInclude() });
     if (!relationship) throw new RelationshipIntegrityError('Relacionamento não encontrado.', 404);
+    if (options.expectedUpdatedAt && relationship.updatedAt.getTime() !== options.expectedUpdatedAt.getTime()) {
+      throw relationshipConcurrencyConflict();
+    }
     await assertCampaignAccess(relationship.campaignId, { write: true });
-    await prisma.relationship.delete({ where: { id } });
+    if (options.expectedUpdatedAt) {
+      const deleted = await prisma.relationship.deleteMany({ where: { id, updatedAt: options.expectedUpdatedAt } });
+      if (deleted.count !== 1) throw relationshipConcurrencyConflict();
+    } else {
+      await prisma.relationship.delete({ where: { id } });
+    }
     await Promise.all([
       logHistory(relationship.fromId, 'relationship_removed', `Removido de "${relationship.to.name}"`),
       logHistory(relationship.toId, 'relationship_removed', `Removido de "${relationship.from.name}"`)

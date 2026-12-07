@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-export const MCP_SCOPES = [
+export const LEGACY_MCP_SCOPES = [
   'campaigns:read',
   'documents:read',
   'entities:read',
@@ -9,6 +9,8 @@ export const MCP_SCOPES = [
   'sessions:read',
   'systems:read'
 ] as const;
+
+export const MCP_SCOPES = [...LEGACY_MCP_SCOPES, 'mutations:write'] as const;
 
 export type McpScope = (typeof MCP_SCOPES)[number];
 
@@ -19,7 +21,9 @@ export const MCP_SCOPE_LABELS: Record<McpScope, string> = {
   'relationships:read': 'Consultar relações entre entidades',
   'maps:read': 'Consultar mapas e metadados',
   'sessions:read': 'Consultar planejamento de sessões (somente Mestre)',
-  'systems:read': 'Consultar o sistema de RPG da campanha'
+  'systems:read': 'Consultar o sistema de RPG da campanha',
+  'mutations:write':
+    'Preparar propostas de alteração. Nenhuma proposta é executada sem aprovação humana explícita na interface do RPG Studio.'
 };
 
 export class McpConfigError extends Error {
@@ -69,6 +73,9 @@ export type McpConfig = {
   maxResponseBytes: number;
   exposeMediaUrls: boolean;
   allowedMediaHosts: string[];
+  mutationTtlSeconds: number;
+  maxMutationOperations: number;
+  maxMutationPayloadBytes: number;
 };
 
 export function isMcpEnabled() {
@@ -141,7 +148,10 @@ export function getMcpConfig(request?: Request): McpConfig {
     maxArgumentBytes: numericEnv('MCP_MAX_ARGUMENT_BYTES', 65536, 1024, 1048576),
     maxResponseBytes: numericEnv('MCP_MAX_RESPONSE_BYTES', 262144, 16384, 1048576),
     exposeMediaUrls: booleanEnv('MCP_EXPOSE_MEDIA_URLS', false),
-    allowedMediaHosts
+    allowedMediaHosts,
+    mutationTtlSeconds: numericEnv('MCP_MUTATION_TTL_SECONDS', 86400, 300, 604800),
+    maxMutationOperations: numericEnv('MCP_MAX_MUTATION_OPERATIONS', 25, 1, 50),
+    maxMutationPayloadBytes: numericEnv('MCP_MAX_MUTATION_PAYLOAD_BYTES', 262144, 16384, 1048576)
   };
 }
 

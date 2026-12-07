@@ -13,8 +13,8 @@ export interface CreateTagInput {
 export interface UpdateTagInput {
   name?: string;
   color?: string;
-  icon?: string;
-  description?: string;
+  icon?: string | null;
+  description?: string | null;
 }
 
 export const tagService = {

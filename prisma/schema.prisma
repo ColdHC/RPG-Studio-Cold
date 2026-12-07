@@ -124,6 +124,18 @@ enum SessionPlanningStatus {
   COMPLETED
 }
 
+enum McpMutationStatus {
+  PENDING
+  APPROVED
+  EXECUTING
+  EXECUTED
+  REJECTED
+  CANCELLED
+  EXPIRED
+  FAILED
+  CONFLICTED
+}
+
 model User {
   id                    String                 @id @default(cuid())
   name                  String
@@ -144,6 +156,8 @@ model User {
   mcpAuthorizationCodes McpAuthorizationCode[]
   mcpAccessTokens       McpAccessToken[]
   mcpRefreshTokens      McpRefreshToken[]
+  mcpMutationProposals  McpMutationProposal[]  @relation("McpProposalRequester")
+  mcpApprovedMutations  McpMutationProposal[]  @relation("McpProposalApprover")
 }
 
 model Campaign {
@@ -189,6 +203,7 @@ model Campaign {
   themes                   CampaignTheme[]           @relation("CampaignThemes")
   media                    MediaAsset[]
   mcpCampaignGrants        McpCampaignGrant[]
+  mcpMutationProposals     McpMutationProposal[]
 
   @@index([ownerId])
 }
@@ -515,6 +530,7 @@ model Session {
   status      SessionPlanningStatus @default(PLANNED)
   completedAt DateTime?
   order       Int                   @default(0)
+  updatedAt   DateTime              @default(now()) @updatedAt
 
   files            SessionFile[]
   hypothesisLinks  SessionHypothesis[]
@@ -919,11 +935,12 @@ model McpConnection {
   lastUsedAt DateTime?
   revokedAt  DateTime?
 
-  user           User               @relation(fields: [userId], references: [id], onDelete: Cascade)
-  client         McpOAuthClient     @relation(fields: [clientId], references: [clientId], onDelete: Cascade)
-  campaignGrants McpCampaignGrant[]
-  accessTokens   McpAccessToken[]
-  refreshTokens  McpRefreshToken[]
+  user              User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  client            McpOAuthClient        @relation(fields: [clientId], references: [clientId], onDelete: Cascade)
+  campaignGrants    McpCampaignGrant[]
+  accessTokens      McpAccessToken[]
+  refreshTokens     McpRefreshToken[]
+  mutationProposals McpMutationProposal[]
 
   @@index([userId, createdAt])
   @@index([clientId])
@@ -995,5 +1012,43 @@ model McpRateLimit {
   createdAt   DateTime @default(now())
 
   @@unique([key, windowStart])
+  @@index([expiresAt])
+}
+
+// A mutation is prepared by an MCP client but can only be approved through an
+// authenticated browser session. The payload hash binds the approval to the
+// exact operations the human reviewed; changing the JSON invalidates it.
+model McpMutationProposal {
+  id                 String            @id @default(cuid())
+  userId             String
+  connectionId       String
+  clientId           String
+  campaignId         String
+  status             McpMutationStatus @default(PENDING)
+  summary            String?
+  operations         Json
+  preview            Json
+  payloadHash        String
+  operationCount     Int
+  createdAt          DateTime          @default(now())
+  expiresAt          DateTime
+  approvedAt         DateTime?
+  approvedByUserId   String?
+  rejectedAt         DateTime?
+  cancelledAt        DateTime?
+  executionId        String?
+  executionStartedAt DateTime?
+  executedAt         DateTime?
+  result             Json?
+  errorCode          String?
+  errorMessage       String?
+
+  user       User          @relation("McpProposalRequester", fields: [userId], references: [id], onDelete: Cascade)
+  approvedBy User?         @relation("McpProposalApprover", fields: [approvedByUserId], references: [id], onDelete: SetNull)
+  campaign   Campaign      @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  connection McpConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+
+  @@index([userId, status, createdAt])
+  @@index([campaignId, status, createdAt])
   @@index([expiresAt])
 }

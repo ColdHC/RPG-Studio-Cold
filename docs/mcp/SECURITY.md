@@ -33,7 +33,18 @@ O cliente MCP é tratado como não confiável. Ele recebe apenas tokens opacos l
 - Sem token passthrough: nenhum token é encaminhado a serviços externos, nem aceito de provedores externos.
 - Sem tokens globais/de admin: toda emissão está ligada a `userId`, `clientId` e `connectionId`.
 
-### Limites de superfície
+### Escrita com aprovação humana
+
+- Toda escrita persistente passa por `McpMutationProposal`. O cliente MCP só pode **preparar** a proposta; nenhuma ferramenta executa.
+- A aprovação exige sessão autenticada do mesmo usuário que criou a proposta, posse atual da campanha, campanha não arquivada, `McpConnection` ativa, grant ativo e escopo `mutations:write`.
+- O payload é imutável e identificado por SHA-256 do JSON canônico; a UI mostra a prévia, o hash e o payload exato.
+- A aprovação é de uso único e reivindicada atomicamente (`updateMany` condicional); propostas expiram por TTL e são marcadas como `EXPIRED` na leitura.
+- Reexecutar uma proposta `EXECUTED` retorna o resultado existente (`idempotente`), sem aplicar operações de novo.
+- Escritas em conteúdo existente aceitam `expectedUpdatedAt` e usam concorrência otimista; divergência resulta em `CONFLICTED`, sem sobrescrever edições humanas.
+- Operações fora do allowlist — exclusão permanente, transferência de posse, mudanças de permissão, SQL/código, acesso direto ao banco — não existem no schema.
+- Conteúdo de campanha lido por agentes é dado não confiável; a tela de aprovação alerta sobre possível prompt injection e exige revisão operação por operação.
+
+
 
 - `MCP_ENABLED=false` por padrão; configuração inválida resulta em `404`/`503`.
 - Em produção, `MCP_PUBLIC_BASE_URL` é obrigatório e precisa ser HTTPS; `http` só em loopback. Isso impede `issuer` forjado por `Host`.
@@ -51,8 +62,8 @@ O cliente MCP é tratado como não confiável. Ele recebe apenas tokens opacos l
 
 - Erros de ferramenta retornam mensagens públicas curtas; detalhes de exceção viram mensagem genérica e são registrados pelo nome do erro, nunca pelo conteúdo.
 - Campanha fora da concessão, arquivo invisível ou sessão de outro usuário retornam `404`, evitando confirmação de existência (IDOR e metadata leak).
-- Auditoria registra ação, ator, cliente, ferramenta, duração e contagem, sem tokens, parâmetros de busca ou conteúdo.
-- Nenhuma alteração de UI além da tela de consentimento, da página `/mcp` e do redirecionamento de login.
+- Auditoria registra ação, ator, cliente, ferramenta, duração e contagem, sem tokens, parâmetros de busca ou conteúdo. Aprovações executadas/falhas geram `MCP_MUTATION_EXECUTED`/`MCP_MUTATION_FAILED`.
+- Alterações de UI limitadas à tela de consentimento, à página `/mcp` e à página de aprovação `/mcp/proposals/[id]`.
 
 ## Ameaças consideradas
 
@@ -64,7 +75,12 @@ O cliente MCP é tratado como não confiável. Ele recebe apenas tokens opacos l
 | Token stolen / replay | Tokens opacos com hash, expiração curta, rotação de refresh e revogação imediata. |
 | IDOR entre campanhas | Concessão explícita + acesso atual do usuário + queries com `campaignId`. |
 | Vazamento para jogador | `publishedFileWhere`, `restrictToGrants`, audiência P1–P4, modo jogador obrigatório. |
-| Abuso por volume | Rate limit distribuído, limites de corpo/resposta, paginação, custo por batch. |
+| Abuse por volume | Rate limit distribuído, limites de corpo/resposta, paginação, custo por batch. |
+| Autoaprovação pelo agente | Nenhuma ferramenta executa proposta; aprovação exige cookie de sessão do Mestre e clique em página autenticada. |
+| Replay de aprovação | Proposta de uso único com claim atômico, hash do payload e estado terminal. |
+| Payload trocado após revisão | Hash SHA-256 canônico exibido na UI; o payload persistido é o mesmo executado. |
+| Edição humana sobrescrita | `expectedUpdatedAt` + escrita condicional; conflito vira `CONFLICTED`. |
+| Prompt injection vindo da campanha | Conteúdo tratado como dado; revisão humana obrigatória e aviso explícito na UI. |
 | Forged `Host` / `issuer` | `MCP_PUBLIC_BASE_URL` obrigatório em produção. |
 | Log de segredos | Tokens/códigos nunca logged; apenas nomes de erro e metadados. |
 

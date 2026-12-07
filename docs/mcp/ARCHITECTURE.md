@@ -46,6 +46,17 @@
 5. Cada ferramenta verifica escopo, concessão explícita da campanha e acesso/publicação corrente.
 6. A resposta é limitada por tamanho; auditoria registra apenas metadados (ferramenta, cliente, duração, quantidade).
 
+## Fluxo de uma proposta de alteração
+
+1. `prepare_mutation` valida `mutations:write`, posse da campanha, conexão/grant ativos, schema estrito, IDs/aliases e referências.
+2. O servidor persiste `McpMutationProposal` com operações, prévia, hash SHA-256 canônico e TTL; nada é gravado na campanha.
+3. O cliente recebe `approvalUrl` (`/mcp/proposals/<id>`) e informa o usuário.
+4. O Mestre abre a URL autenticado, revisa prévia/payload/hash e clica em aprovar ou rejeitar.
+5. Na aprovação, o servidor revalida sessão, posse, conexão, grant e escopo, reivindica a proposta atomicamente (`PENDING → EXECUTING`) e reutiliza os serviços existentes para executar cada operação.
+6. O resultado por operação é gravado; a proposta termina `EXECUTED`, `FAILED` ou `CONFLICTED`. Reaprovar uma proposta executada devolve o resultado existente.
+
+Detalhes em [`MUTATIONS.md`](MUTATIONS.md).
+
 ## Decisões de isolamento
 
 - **Stateless**: `sessionIdGenerator: undefined`, `enableJsonResponse: true`. Sem estado de sessão MCP compartilhado entre instâncias.
@@ -57,8 +68,8 @@
 
 ## Banco de dados
 
-Migration aditiva: `prisma/migrations/20261125120000_mcp_oauth_server/migration.sql`.
+Migration aditiva: `prisma/migrations/20261125120000_mcp_oauth_server/migration.sql` e `prisma/migrations/20261207120000_mcp_mutation_proposals/migration.sql`.
 
-Tabelas: `McpOAuthClient`, `McpAuthorizationCode`, `McpConnection`, `McpCampaignGrant`, `McpAccessToken`, `McpRefreshToken` e `McpRateLimit`. Tokens e códigos são armazenados apenas como hash SHA-256; o valor opaco existe somente na resposta ao cliente.
+Tabelas: `McpOAuthClient`, `McpAuthorizationCode`, `McpConnection`, `McpCampaignGrant`, `McpAccessToken`, `McpRefreshToken`, `McpRateLimit` e `McpMutationProposal`. Tokens e códigos são armazenados apenas como hash SHA-256; o valor opaco existe somente na resposta ao cliente.
 
-Nenhuma tabela existente é alterada; apenas relações em `User` e `Campaign` foram adicionadas ao schema Prisma.
+A migration de propostas adiciona a tabela, o enum `McpMutationStatus`, índices e a coluna `Session.updatedAt` usada para concorrência otimista. Nenhuma tabela existente é removida ou tem dados alterados.

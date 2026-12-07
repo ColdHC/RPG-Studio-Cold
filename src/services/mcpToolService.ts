@@ -16,25 +16,9 @@ import {
   THREEDET_VICTORY_SKILLS
 } from '@/lib/systemPresets';
 
-export const ENTITY_TYPES = ['NPC', 'CHARACTER', 'THREAT', 'LOCATION', 'OBJECT', 'CLUE', 'PUZZLE'] as const;
-export const FILE_TYPES = [
-  'CAMPAIGN',
-  'NPC',
-  'CHARACTER',
-  'THREAT',
-  'PUZZLE',
-  'DOCUMENT',
-  'CLUE',
-  'OBJECT',
-  'EVENT',
-  'SESSION',
-  'MAP',
-  'IMAGE',
-  'AUDIO',
-  'VIDEO',
-  'NOTE',
-  'LOCATION'
-] as const;
+import { ENTITY_TYPES, FILE_TYPES } from '@/lib/mcp/contentTypes';
+
+export { ENTITY_TYPES, FILE_TYPES };
 
 export type McpToolContext = {
   user: PublicUser;

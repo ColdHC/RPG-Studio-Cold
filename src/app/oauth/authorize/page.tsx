@@ -109,6 +109,7 @@ export default async function AuthorizePage({ searchParams }: { searchParams: Se
 
   const campaigns = await accessibleCampaignsForUser(user.id);
   const scopeLabels = Object.fromEntries(request.scopes.map((scope) => [scope, MCP_SCOPE_LABELS[scope]]));
+  const requestsWrite = request.scopes.includes('mutations:write');
 
   return (
     <main className={styles.page}>
@@ -116,8 +117,11 @@ export default async function AuthorizePage({ searchParams }: { searchParams: Se
         <div className={styles.brand}>RPG Campaign Studio</div>
         <h1>Autorizar {request.clientName}</h1>
         <p className={styles.subtitle}>
-          Este cliente solicita acesso <strong>somente de leitura</strong> às campanhas que você escolher abaixo.
-          Você pode revogar o acesso a qualquer momento.
+          Este cliente solicita acesso às campanhas que você escolher abaixo.
+          {requestsWrite
+            ? ' Isso inclui preparar propostas de alteração, mas nenhuma alteração é gravada sem a sua aprovação explícita em uma tela autenticada do RPG Studio.'
+            : ' O acesso solicitado é somente de leitura.'}
+          {' '}Você pode revogar o acesso a qualquer momento.
         </p>
 
         <div className={styles.section}>

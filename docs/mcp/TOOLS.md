@@ -1,6 +1,6 @@
 # Ferramentas MCP
 
-Todas as ferramentas são somente leitura (`readOnlyHint: true`, `destructiveHint: false`) e usam escopo dedicado. Parâmetros extras são rejeitados por schemas `.strict()`.
+As 13 ferramentas de leitura usam escopo dedicado e schemas `.strict()`. As 4 ferramentas de proposta exigem `mutations:write` e **nunca** gravam na campanha: apenas persistem uma proposta que precisa de aprovação humana autenticada. Ver [`MUTATIONS.md`](MUTATIONS.md).
 
 ## Convenções
 
@@ -90,6 +90,34 @@ Retorna `system`, atributos, perícias, classes e raças. Para sistemas embutido
 
 A lista canônica é a seção de registro em `src/lib/mcp/server.ts`.
 
+## Ferramentas de proposta (`mutations:write`)
+
+Essas ferramentas não escrevem conteúdo de campanha. `prepare_mutation` cria uma `McpMutationProposal` com hash SHA-256 das operações; a execução só ocorre quando o Mestre abre a URL de aprovação autenticado e clica em aprovar.
+
+### 14. `prepare_mutation`
+
+Escopo: `mutations:write`. Entrada: `{ campaignId, summary?, operations[] }` (1–50 operações, sujeito a `MCP_MAX_MUTATION_OPERATIONS` e `MCP_MAX_MUTATION_PAYLOAD_BYTES`).
+
+Valida posse da campanha, conexão ativa, grant da campanha, escopo, IDs/aliases, tags, mídias, tipos e marcadores. Retorna `id`, `status: PENDING`, `payloadHash`, `expiresAt`, `preview` legível e `approvalUrl`. Não grava nenhum conteúdo de campanha.
+
+### 15. `get_mutation_status`
+
+Escopo: `mutations:write`. Entrada: `{ campaignId, proposalId }`.
+
+Somente o usuário que criou a proposta pode consultá-la. Retorna estado efetivo (inclusive `EXPIRED`), prévia, hash, payload exato, expiração e resultado/erro da execução. Retornar uma proposta `EXECUTED` não a reexecuta.
+
+### 16. `list_mutations`
+
+Escopo: `mutations:write`. Entrada: `{ campaignId? }`.
+
+Lista até 50 propostas recentes do usuário, opcionalmente filtradas por campanha autorizada. Não retorna o payload completo.
+
+### 17. `cancel_mutation`
+
+Escopo: `mutations:write`. Entrada: `{ campaignId, proposalId }`.
+
+Cancela apenas propostas `PENDING`, com `updateMany` condicional (uso único). Propostas `EXECUTED`, `REJECTED`, `CANCELLED` ou `EXPIRED` não podem ser canceladas.
+
 ## Formato de erro
 
-Erros de ferramenta são `CallToolResult` com `isError: true` e `{ "error": "<mensagem pública>" }`. Erros de transporte/autenticação são HTTP com corpo JSON e, quando aplicável, `WWW-Authenticate`.
+Erros de ferramenta são `CallToolResult` com `isError: true` e `{ "error": "<mensagem pública>", "code": "<código estável>" }`. Erros de transporte/autenticação são HTTP com corpo JSON e, quando aplicável, `WWW-Authenticate`. A lista de códigos está em [`MUTATIONS.md`](MUTATIONS.md#códigos-de-erro-estáveis).

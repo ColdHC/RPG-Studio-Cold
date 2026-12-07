@@ -37,9 +37,28 @@ export interface CreateFileInput {
 
 export interface UpdateFileInput {
   name?: string;
-  description?: string;
-  content?: string;
+  description?: string | null;
+  content?: string | null;
   data?: Record<string, unknown>;
+}
+
+export interface MutationConcurrencyOptions {
+  /** When provided, the write only succeeds if the row was not modified since this instant. */
+  expectedUpdatedAt?: Date;
+}
+
+function concurrencyConflict() {
+  return Object.assign(new Error('O conteúdo foi alterado por outra pessoa. Revise a proposta.'), {
+    status: 409,
+    code: 'CONFLICT'
+  });
+}
+
+async function assertFreshFile(fileId: string, expectedUpdatedAt?: Date) {
+  if (!expectedUpdatedAt) return;
+  const current = await prisma.campaignFile.findUnique({ where: { id: fileId }, select: { updatedAt: true } });
+  if (!current) throw Object.assign(new Error('Arquivo não encontrado.'), { status: 404 });
+  if (current.updatedAt.getTime() !== expectedUpdatedAt.getTime()) throw concurrencyConflict();
 }
 
 const fileListTagSelect = {
@@ -310,15 +329,25 @@ export const fileService = {
     return file;
   },
 
-  async update(id: string, input: UpdateFileInput, authorId?: string) {
+  async update(id: string, input: UpdateFileInput, authorId?: string, options: MutationConcurrencyOptions = {}) {
     await assertFileAccess(id, { includeTrashed: true, write: true });
-    const file = await prisma.campaignFile.update({
-      where: { id },
-      data: {
-        ...input,
-        data: input.data as Prisma.InputJsonValue | undefined
-      }
-    });
+    await assertFreshFile(id, options.expectedUpdatedAt);
+    const data = {
+      ...input,
+      data: input.data as Prisma.InputJsonValue | undefined
+    };
+    let file;
+    if (options.expectedUpdatedAt) {
+      const updated = await prisma.campaignFile.updateMany({
+        where: { id, updatedAt: options.expectedUpdatedAt },
+        data
+      });
+      if (updated.count !== 1) throw concurrencyConflict();
+      file = await prisma.campaignFile.findUnique({ where: { id } });
+      if (!file) throw Object.assign(new Error('Arquivo não encontrado.'), { status: 404 });
+    } else {
+      file = await prisma.campaignFile.update({ where: { id }, data });
+    }
     await logHistory(id, 'edited', undefined, authorId);
     return file;
   },
@@ -345,9 +374,21 @@ export const fileService = {
     return copy;
   },
 
-  async setArchived(id: string, isArchived: boolean, authorId?: string) {
+  async setArchived(id: string, isArchived: boolean, authorId?: string, options: MutationConcurrencyOptions = {}) {
     await assertFileAccess(id, { includeTrashed: true, write: true });
-    const file = await prisma.campaignFile.update({ where: { id }, data: { isArchived } });
+    await assertFreshFile(id, options.expectedUpdatedAt);
+    let file;
+    if (options.expectedUpdatedAt) {
+      const updated = await prisma.campaignFile.updateMany({
+        where: { id, updatedAt: options.expectedUpdatedAt },
+        data: { isArchived }
+      });
+      if (updated.count !== 1) throw concurrencyConflict();
+      file = await prisma.campaignFile.findUnique({ where: { id } });
+      if (!file) throw Object.assign(new Error('Arquivo não encontrado.'), { status: 404 });
+    } else {
+      file = await prisma.campaignFile.update({ where: { id }, data: { isArchived } });
+    }
     await logHistory(id, isArchived ? 'archived' : 'restored', undefined, authorId);
     return file;
   },

@@ -4,6 +4,7 @@ import { notFound, redirect } from 'next/navigation';
 import { getCurrentUser } from '@/lib/auth';
 import { getMcpConfig, isMcpEnabled, MCP_SCOPE_LABELS, type McpScope } from '@/lib/mcp/config';
 import { listConnections, revokeConnection } from '@/services/mcpAuthService';
+import { listProposals } from '@/services/mcpMutationService';
 import styles from './page.module.css';
 
 export const dynamic = 'force-dynamic';
@@ -30,9 +31,11 @@ export default async function McpConnectionsPage() {
   const user = await getCurrentUser();
   if (!user) redirect('/login?next=/mcp');
 
-  const connections = await listConnections(user.id);
+  const [connections, proposals] = await Promise.all([listConnections(user.id), listProposals(user.id)]);
   const active = connections.filter((connection) => !connection.revokedAt);
   const revoked = connections.filter((connection) => connection.revokedAt);
+  const pendingProposals = proposals.filter((proposal) => proposal.status === 'PENDING');
+  const decidedProposals = proposals.filter((proposal) => proposal.status !== 'PENDING').slice(0, 8);
   let serverUrl = '/api/mcp';
   try {
     serverUrl = getMcpConfig().resource;
@@ -47,8 +50,9 @@ export default async function McpConnectionsPage() {
         <div className={styles.brand}>RPG Campaign Studio</div>
         <h1>Conexões MCP</h1>
         <p className={styles.subtitle}>
-          Estes clientes têm acesso <strong>somente de leitura</strong> às campanhas listadas. Revogar uma conexão
-          invalida imediatamente todos os tokens emitidos para ela.
+          Estes clientes podem consultar as campanhas listadas e <strong>preparar propostas de alteração</strong>.
+          Nenhuma alteração é gravada sem a sua aprovação autenticada nesta interface. Revogar uma conexão invalida
+          imediatamente todos os tokens emitidos para ela.
         </p>
 
         <div className={styles.connect}>
@@ -71,6 +75,53 @@ export default async function McpConnectionsPage() {
             Ver passo a passo para Claude Web, Desktop e Code
           </Link>
         </div>
+
+        <h2>Propostas de alteração</h2>
+        <p className={styles.subtitle}>
+          Propostas pendentes só são executadas depois que você revisa o payload exato e clica em <strong>Aprovar e executar</strong>.
+          Cada proposta é de uso único e expira automaticamente.
+        </p>
+        {pendingProposals.length === 0 ? (
+          <p className={styles.empty}>Nenhuma proposta aguardando aprovação.</p>
+        ) : (
+          <ul className={styles.list}>
+            {pendingProposals.map((proposal) => (
+              <li key={proposal.id} className={styles.item}>
+                <div className={styles.itemHeader}>
+                  <strong>{proposal.summary ?? 'Proposta de alteração'}</strong>
+                  <span className={styles.badge}>Aguardando aprovação</span>
+                </div>
+                <p className={styles.meta}>
+                  {proposal.campaignName} · {proposal.operationCount} operação(ões) · criada em {formatDate(proposal.createdAt)}
+                </p>
+                <p className={styles.meta}>Expira em {formatDate(proposal.expiresAt)}</p>
+                <Link href={`/mcp/proposals/${proposal.id}` as never} className={styles.reviewLink}>
+                  Revisar e decidir
+                </Link>
+              </li>
+            ))}
+          </ul>
+        )}
+
+        {decidedProposals.length > 0 && (
+          <details className={styles.details}>
+            <summary>Propostas recentes já decididas</summary>
+            <ul className={styles.list}>
+              {decidedProposals.map((proposal) => (
+                <li key={proposal.id} className={styles.item}>
+                  <div className={styles.itemHeader}>
+                    <strong>{proposal.summary ?? 'Proposta de alteração'}</strong>
+                    <span className={styles.meta}>{proposal.status}</span>
+                  </div>
+                  <p className={styles.meta}>{proposal.campaignName} · {formatDate(proposal.createdAt)}</p>
+                  <Link href={`/mcp/proposals/${proposal.id}` as never} className={styles.reviewLink}>
+                    Ver detalhes
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
 
         <h2>Autorizações ativas</h2>
         {active.length === 0 ? (
