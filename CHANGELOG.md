@@ -23,6 +23,10 @@ Registro de alterações verificadas no histórico Git local. Não representa re
 - Exploração de arquivos com dados iniciais server-rendered.
 - Índices compostos para listagens de arquivos.
 - Servidor MCP remoto somente leitura em `/api/mcp`, com OAuth 2.1 + PKCE S256, DCR, metadata de recurso protegido e AS, tokens opacos com rotação de refresh e revogação.
+- Propostas de alteração MCP persistentes (`McpMutationProposal`): `prepare_mutation`, `get_mutation_status`, `list_mutations` e `cancel_mutation` permitem preparar mudanças em documentos/entidades, relações, sessões, marcadores de mapa, tags e mídia, mas nenhuma ferramenta executa a proposta.
+- Aprovação humana autenticada em `/mcp/proposals/[id]`, com prévia operação por operação, hash SHA-256 do payload canônico, expiração, uso único e execução atômica reutilizando os serviços existentes.
+- Concorrência otimista (`expectedUpdatedAt`) em arquivos, relações, sessões e mapas para evitar sobrescrever edições humanas; resultado final `EXECUTED`/`FAILED`/`CONFLICTED` com códigos de erro estáveis.
+- Página `/mcp` passou a listar propostas pendentes e recentes, e a tela de consentimento explica o escopo `mutations:write`.
 - Tela de consentimento `/oauth/authorize` com seleção explícita de campanhas e página `/mcp` para revisar/revogar conexões.
 - 13 ferramentas MCP de leitura, com escopos dedicados, visibilidade de jogador/Mestre e limites de resposta.
 - Rate limiter distribuído em PostgreSQL para chamadas de ferramentas, buscas e rotas OAuth.
@@ -42,6 +46,8 @@ Registro de alterações verificadas no histórico Git local. Não representa re
 - Contenção do editor de documentos, controles compartilhados e grids em larguras menores.
 - Temas de campanha agora mantêm configurações independentes para os modos claro e escuro, incluindo compatibilidade com temas legados.
 - Correções da revisão de segurança MCP: limite de requisições antes da autenticação e antes da consulta de sessão no consentimento, escopos do DCR persistidos e respeitados (incluindo default quando `scope` é omitido), `grant_types` aplicado ao refresh, filtro de campanhas arquivadas no servidor, alfabeto PKCE conforme RFC 7636, normalização de `Origin`, limite de coleções em `get_session` e auditoria de erro com `campaignId`.
+- Compatibilidade Claude: DCR (`/api/oauth/register`) ignora metadados desconhecidos conforme RFC 7591 (não rejeita mais `software_id`, `policy_uri`, `jwks_uri` etc.).
+- Compatibilidade Claude: rotação de refresh token passa a tolerar reuso dentro de uma janela de graça de 30 s após a rotação, evitando que retries sequenciais revoguem a conexão.
 
 ### Improved
 
@@ -57,6 +63,9 @@ Registro de alterações verificadas no histórico Git local. Não representa re
 - PKCE S256 obrigatório, redirect URI exata, resource indicator validado, refresh tokens com rotação e detecção de reuso.
 - Consentimento protegido por cookie SameSite e checagem de origem; limites de corpo/resposta, paginação e rate limits distribuídos.
 - `TRUST_PROXY_HEADERS=true` obrigatório em produção quando MCP está habilitado, para não compartilhar o limite por IP entre todos os chamadores.
+- Escrita MCP somente por proposta imutável + aprovação humana autenticada; o agente não pode autoaprovar, reutilizar aprovação ou pular a revisão do payload.
+- Aprovação revalida sessão, posse da campanha, conexão/grant ativos e escopo `mutations:write` antes de reivindicar a proposta atomicamente.
+- Operações fora do allowlist (exclusão permanente, transferência de posse, permissões, SQL/código) não são representáveis no schema.
 
 ### Database Changes
 

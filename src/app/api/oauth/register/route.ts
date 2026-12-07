@@ -20,8 +20,9 @@ const registrationSchema = z
     logo_uri: z.string().url().max(2048).optional(),
     contacts: z.array(z.string().trim().min(3).max(320)).max(10).optional(),
     scope: z.string().max(500).optional()
-  })
-  .strict();
+  });
+  // RFC 7591: metadados desconhecidos devem ser ignorados, não rejeitados.
+  // O Claude pode enviar software_id, policy_uri, jwks_uri etc.
 
 export async function POST(request: Request) {
   if (!isMcpEnabled()) return jsonResponse({ error: 'not_found' }, 404);

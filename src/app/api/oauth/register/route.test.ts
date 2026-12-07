@@ -57,7 +57,24 @@ describe('POST /api/oauth/register', () => {
   it('rejects invalid JSON and invalid metadata', async () => {
     expect((await POST(request('{'))).status).toBe(400);
     expect((await POST(request({ redirect_uris: [] }))).status).toBe(400);
-    expect((await POST(request({ redirect_uris: ['https://client.example/cb'], extra: true }))).status).toBe(400);
+  });
+
+  it('ignores unknown metadata fields (RFC 7591)', async () => {
+    mocks.registerClient.mockResolvedValue({
+      client_id: 'mcp_client_test',
+      client_id_issued_at: 1,
+      client_name: 'Test',
+      redirect_uris: ['https://client.example/cb'],
+      grant_types: ['authorization_code', 'refresh_token'],
+      response_types: ['code'],
+      token_endpoint_auth_method: 'none',
+      scope: 'campaigns:read'
+    });
+    const response = await POST(request({ client_name: 'Test', redirect_uris: ['https://client.example/cb'], software_id: 'claude', policy_uri: 'https://example.com/policy', jwks_uri: 'https://example.com/jwks', extra: true }));
+    expect(response.status).toBe(201);
+    expect(mocks.registerClient).toHaveBeenCalledWith(
+      expect.objectContaining({ clientName: 'Test', redirectUris: ['https://client.example/cb'] })
+    );
   });
 
   it('maps OAuth metadata errors to 400', async () => {

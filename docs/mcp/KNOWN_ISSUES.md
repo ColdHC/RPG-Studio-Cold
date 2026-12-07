@@ -10,6 +10,10 @@
 - **Mapas e mídia**: mapas são arquivos `FileType.MAP`; URLs de anexos são omitidas por padrão. Quando habilitadas, dependem de `MCP_ALLOWED_MEDIA_HOSTS`.
 - **Campanhas arquivadas**: não aparecem no consentimento e saem do contexto de acesso do token enquanto arquivadas. O registro da concessão permanece, mas nenhuma ferramenta a lista até a campanha ser reativada; o acesso também continua dependendo da associação atual do usuário e das regras de visualização.
 - **Sessões**: somente o Mestre pode consultar planejamento; jogadores recebem erro, alinhado ao serviço existente.
+- **Execução de proposta sem transação única**: uma proposta executa operações sequencialmente pelos serviços existentes, sem uma transação de banco que cubra o lote inteiro. Se uma operação falhar no meio, as anteriores permanecem aplicadas; a proposta fica `FAILED`/`CONFLICTED` com resultado parcial por operação. Isso foi aceito para reutilizar os serviços e preservar seus efeitos colaterais (histórico, auditoria, mídia) em vez de introduzir uma arquitetura paralela.
+- **Sem aprovação nativa MCP**: a aprovação é sempre pela página web autenticada; clientes não podem aprovar via ferramenta.
+- **Markdown**: o texto é gravado pelos serviços existentes. O agente deve enviar conteúdo compatível com o editor; não há conversão automática de Markdown arbitrário para o formato visual.
+- **Propostas não são reexecutáveis**: após `FAILED`/`CONFLICTED`, é necessário preparar uma nova proposta; não há retry automático.
 
 ## Operacionais
 
@@ -37,7 +41,7 @@ Uma revisão estática independente foi executada. Achados corrigidos nesta entr
 - **Médio**: `grant_types` não respeitado na renovação → refresh token só é emitido quando declarado e o grant é validado no endpoint de token.
 - **Médio**: campanhas arquivadas aceitas via API → filtro server-side adicionado.
 - **Médio**: alfabeto do PKCE verifier divergia do RFC 7636 → regex própria para verifier (`[A-Za-z0-9-._~]`).
-- **Médio**: reuso concorrente de refresh podia revogar conexão legítima → apenas reuso confirmado revoga; corrida atômica retorna `invalid_grant` sem revogação.
+- **Médio**: reuso concorrente de refresh podia revogar conexão legítima → apenas reuso confirmado revoga; corrida atômica retorna `invalid_grant` sem revogação. Retry sequencial dentro de uma janela de graça de 30 s após a rotação é tolerado sem revogar a conexão, evitando quebrar clientes que repetem o token anterior (ex.: Claude).
 - **Baixo**: comparação de `Origin` como string → normalização via `URL.origin`.
 - **Baixo**: URL relativa de mídia com `\` → rejeitada.
 - **Baixo**: coleções de `get_session` sem limite → `take: 100` em arquivos, hipóteses e views.

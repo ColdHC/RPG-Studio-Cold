@@ -1,7 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import type { PublicUser } from '@/lib/auth';
-import { MCP_SCOPES, parseRequestedScopes, type McpConfig, type McpScope } from '@/lib/mcp/config';
+import { LEGACY_MCP_SCOPES, MCP_SCOPES, parseRequestedScopes, type McpConfig, type McpScope } from '@/lib/mcp/config';
 import { McpOAuthError } from '@/lib/mcp/errors';
 import { hashToken, isValidCodeChallenge, randomIdentifier, randomToken, verifyPkceS256 } from '@/lib/mcp/tokens';
 import { recordAudit } from '@/services/auditService';
@@ -67,6 +67,19 @@ export type ValidatedAccessToken = {
 
 function assertLoopbackHttp(url: URL) {
   return url.hostname === 'localhost' || url.hostname === '127.0.0.1' || url.hostname === '[::1]';
+}
+
+/**
+ * Clients registered before mutations existed stored the full legacy read
+ * scope set. They remain capable of requesting the new write scope, but the
+ * user still has to consent to it explicitly on the authorization screen.
+ * Clients registered with a narrower scope set keep that restriction.
+ */
+export function capableScopesForClient(stored: string[] | null | undefined): McpScope[] {
+  if (!stored) return [...MCP_SCOPES];
+  const hasEveryLegacyScope = LEGACY_MCP_SCOPES.every((scope) => stored.includes(scope));
+  if (hasEveryLegacyScope) return [...MCP_SCOPES];
+  return stored.filter((scope): scope is McpScope => MCP_SCOPES.includes(scope as McpScope));
 }
 
 export function validateRedirectUri(value: string) {
@@ -274,7 +287,7 @@ export async function validateAuthorizationRequest(
     throw new McpOAuthError('invalid_request', 'state inválido.', 400);
   }
 
-  const allowedScopes = client.allowedScopes ?? [...MCP_SCOPES];
+  const allowedScopes = capableScopesForClient(client.allowedScopes);
   const scopes = input.scope
     ? parseRequestedScopes(input.scope)
     : allowedScopes.filter((scope): scope is McpScope => MCP_SCOPES.includes(scope as McpScope));
@@ -502,9 +515,9 @@ export async function refreshAccessToken(input: {
   if (!record) {
     throw new McpOAuthError('invalid_grant', 'O refresh token é inválido ou expirou.', 400);
   }
-  if (record.rotatedAt || record.revokedAt) {
-    await revokeConnectionById(record.connectionId);
-    throw new McpOAuthError('invalid_grant', 'O refresh token já foi utilizado. A conexão foi revogada.', 400);
+  if (record.revokedAt) {
+    // Revogação explícita do usuário ou por rotação de reuso fora da janela de graça.
+    throw new McpOAuthError('invalid_grant', 'O refresh token é inválido ou expirou.', 400);
   }
   if (record.expiresAt.getTime() <= Date.now()) {
     throw new McpOAuthError('invalid_grant', 'O refresh token é inválido ou expirou.', 400);
@@ -526,15 +539,26 @@ export async function refreshAccessToken(input: {
     throw new McpOAuthError('invalid_target', 'O parâmetro resource não corresponde ao token emitido.', 400);
   }
 
-  const rotated = await prisma.mcpRefreshToken.updateMany({
-    where: { id: record.id, rotatedAt: null, revokedAt: null },
-    data: { rotatedAt: new Date() }
-  });
-  if (rotated.count !== 1) {
-    // Uma renovação concorrente pode ter vencido a condição atômica. Não revogamos
-    // a conexão aqui para não transformar um retry legítimo em negação de serviço;
-    // reuso confirmado (rotatedAt já persistido) é tratado acima.
-    throw new McpOAuthError('invalid_grant', 'O refresh token já foi utilizado.', 400);
+  const ROTATION_GRACE_SECONDS = 30;
+  if (record.rotatedAt) {
+    // O token já foi rotado. Reuso dentro da janela de graça é tolerado para
+    // evitar quebrar retries do cliente (ex.: Claude). Fora da janela, revoga.
+    const graceMs = ROTATION_GRACE_SECONDS * 1000;
+    const withinGrace = Date.now() - record.rotatedAt.getTime() <= graceMs;
+    if (!withinGrace) {
+      await revokeConnectionById(record.connectionId);
+      throw new McpOAuthError('invalid_grant', 'O refresh token já foi utilizado. A conexão foi revogada.', 400);
+    }
+  } else {
+    // Primeira rotulação atômica. Vencer a condição significa reuso concorrente;
+    // não revogamos aqui para não transformar um retry legítimo em negação de serviço.
+    const rotated = await prisma.mcpRefreshToken.updateMany({
+      where: { id: record.id, rotatedAt: null, revokedAt: null },
+      data: { rotatedAt: new Date() }
+    });
+    if (rotated.count !== 1) {
+      throw new McpOAuthError('invalid_grant', 'O refresh token já foi utilizado.', 400);
+    }
   }
 
   const scopes = record.scopes.filter((scope): scope is McpScope => MCP_SCOPES.includes(scope as McpScope));

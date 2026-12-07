@@ -34,6 +34,8 @@ As URL canônicas derivam de `MCP_PUBLIC_BASE_URL`. Em produção, essa variáve
 
 O `scope` registrado é persistido como o conjunto máximo de escopos daquele cliente e devolvido na resposta. Uma solicitação de autorização não pode pedir escopos fora desse conjunto. `grant_types` também é respeitado: refresh token só é emitido quando `refresh_token` foi declarado.
 
+Conforme RFC 7591, metadados de cliente desconhecidos (ex.: `software_id`, `policy_uri`, `jwks_uri`) enviados pelo Claude ou por outros clientes são **ignorados**, não rejeitados. Somente os campos listados acima são validados e persistidos.
+
 O registro é limitado por IP e auditado. O `client_id` gerado usa prefixo `mcp_client_`.
 
 ## Autorização
@@ -72,7 +74,11 @@ Exige `grant_type=authorization_code`, `client_id`, `code`, `redirect_uri` idên
 
 ### Renovação
 
-`grant_type=refresh_token` exige `client_id` e `refresh_token`, e o cliente precisa ter declarado `refresh_token` em `grant_types`. O token antigo é marcado como rotacionado atomicamente e um novo par é emitido. Reuso confirmado de refresh token revoga **toda a conexão** (todos os access tokens e refresh tokens). Se duas renovações concorrentes chegarem ao mesmo tempo, apenas uma vence a condição atômica; a outra recebe `invalid_grant` sem revogar a conexão, evitando que uma corrida legítima cause negação de serviço. Um retry sequencial depois de uma renovação bem-sucedida continua sendo tratado como reuso e revoga a conexão. Refresh tokens expiram em no máximo 30 dias (`MCP_REFRESH_TOKEN_TTL_DAYS`, limitado a 30).
+`grant_type=refresh_token` exige `client_id` e `refresh_token`, e o cliente precisa ter declarado `refresh_token` em `grant_types`. O token antigo é marcado como rotacionado atomicamente e um novo par é emitido.
+
+Reuso dentro de uma janela de graça de **30 segundos** após a rotação é tolerado: um retry do cliente (ex.: Claude) que ainda estiver usando o token anterior recebe novos tokens sem que a conexão seja revogada. Fora da janela de graça, o reuso confirmado revoga **toda a conexão** (todos os access tokens e refresh tokens).
+
+Se duas renovações concorrentes chegarem ao mesmo tempo, apenas uma vence a condição atômica; a outra recebe `invalid_grant` sem revogar a conexão, evitando que uma corrida legítima cause negação de serviço. Refresh tokens expiram em no máximo 30 dias (`MCP_REFRESH_TOKEN_TTL_DAYS`, limitado a 30).
 
 Access tokens expiram em `MCP_ACCESS_TOKEN_TTL_SECONDS` (padrão 900 s, máximo 3600 s). Não há tokens de administrador, globais ou compartilhados.
 
@@ -105,5 +111,6 @@ Assim, remoção de membro, arquivamento ou exclusão de campanha reduz o escopo
 | `maps:read` | `list_maps`, `get_map` |
 | `sessions:read` | `list_sessions`, `get_session` (somente OWNER) |
 | `systems:read` | `get_rpg_system` |
+| `mutations:write` | `prepare_mutation`, `get_mutation_status`, `list_mutations`, `cancel_mutation` (não executam alterações; exigem aprovação humana na web) |
 
-Não existem escopos de escrita, administração ou cross-campaign.
+Não existem escopos de administração ou cross-campaign. Escopos de leitura concedidos anteriormente continuam válidos; `mutations:write` é opcional e exige consentimento explícito.
